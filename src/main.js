@@ -15,8 +15,7 @@ function send(str) {
   if (!devId) { log('Sin conexión', '! '); return; }
   const data = new DataView(new TextEncoder().encode(str).buffer);
   queue = queue.then(async () => {
-    try { await BleClient.writeWithoutResponse(devId, SVC, CHR, data); }
-    catch (e) { await BleClient.write(devId, SVC, CHR, data); }
+        await BleClient.write(devId, SVC, CHR, data);
     log(str.replace(/\n/g, '\\n'), '→ ');
   }).catch(e => log(e.message || String(e), '! '));
 }
