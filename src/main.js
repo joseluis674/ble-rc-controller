@@ -1,6 +1,9 @@
 import { BleClient } from '@capacitor-community/bluetooth-le';
 
+const VERSION = 'v3-diag';
 const $ = id => document.getElementById(id);
+document.querySelector('h1').textContent = 'BLE RC Controller ' + VERSION;
+
 const DEF = { F:'F', B:'B', L:'L', R:'R', S:'S', a1:['W','w'], a2:['U','u'], a3:['V','v'], a4:['X','x'] };
 let cmd = JSON.parse(JSON.stringify(DEF));
 try { const s = localStorage.getItem('blerc'); if (s) cmd = Object.assign(cmd, JSON.parse(s)); } catch (e) {}
@@ -11,12 +14,23 @@ const log = (t, c) => { const l = $('log'), d = document.createElement('div'); d
 const setSt = (on, t) => { $('st').className = 'st' + (on ? ' on' : ''); $('stt').textContent = t; $('conn').textContent = on ? 'Desconectar' : 'Conectar'; };
 const full = v => { v = v.trim().toLowerCase(); return /^0x[0-9a-f]{1,4}$/.test(v) ? '0000' + v.slice(2).padStart(4, '0') + '-0000-1000-8000-00805f9b34fb' : v; };
 
+// Opciones de diagnóstico
+const diag = document.createElement('div');
+diag.className = 'cfg';
+diag.innerHTML = '<div><label>Tipo de escritura</label><select id="wm" style="width:100%;padding:8px"><option value="resp">Con respuesta</option><option value="noresp">Sin respuesta</option></select></div>' +
+  '<div><label>Notificaciones</label><select id="nt" style="width:100%;padding:8px"><option value="0">Apagadas</option><option value="1">Encendidas</option></select></div>';
+$('cfg').parentNode.appendChild(diag);
+
 function send(str) {
   if (!devId) { log('Sin conexión', '! '); return; }
-  const data = new DataView(new TextEncoder().encode(str).buffer);
+  const bytes = new TextEncoder().encode(str);
+  const data = new DataView(bytes.buffer);
+  const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(' ');
+  const mode = $('wm').value;
   queue = queue.then(async () => {
-        await BleClient.write(devId, SVC, CHR, data);
-    log(str.replace(/\n/g, '\\n'), '→ ');
+    if (mode === 'noresp') await BleClient.writeWithoutResponse(devId, SVC, CHR, data);
+    else await BleClient.write(devId, SVC, CHR, data);
+    log(str.replace(/\n/g, '\\n') + ' [' + hex + '] ' + mode, '→ ');
   }).catch(e => log(e.message || String(e), '! '));
 }
 
@@ -29,9 +43,21 @@ async function connect() {
     setSt(false, 'Conectando…');
     await BleClient.connect(d.deviceId, () => { devId = null; setSt(false, 'Desconectado'); log('Desconectado', '! '); });
     devId = d.deviceId;
-    try { await BleClient.startNotifications(devId, SVC, CHR, v => log(new TextDecoder().decode(v), '← ')); } catch (e) {}
+    try {
+      const sv = await BleClient.getServices(devId);
+      sv.forEach(s => {
+        log('Servicio ' + s.uuid.slice(4, 8), '# ');
+        s.characteristics.forEach(c => {
+          const p = Object.keys(c.properties).filter(k => c.properties[k]).join(',');
+          log('  Car. ' + c.uuid.slice(4, 8) + ': ' + p, '# ');
+        });
+      });
+    } catch (e) { log('No se pudo listar servicios', '! '); }
+    if ($('nt').value === '1') {
+      try { await BleClient.startNotifications(devId, SVC, CHR, v => log(new TextDecoder().decode(v), '← ')); } catch (e) {}
+    }
     setSt(true, 'Conectado a ' + (d.name || 'dispositivo'));
-    log('Conectado', '✓ ');
+    log('Conectado ' + VERSION, '✓ ');
   } catch (e) { devId = null; setSt(false, 'Desconectado'); log(e.message || String(e), '! '); }
 }
 $('conn').onclick = async () => { if (devId) { try { await BleClient.disconnect(devId); } catch (e) {} devId = null; setSt(false, 'Desconectado'); } else connect(); };
